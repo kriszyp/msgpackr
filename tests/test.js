@@ -1682,6 +1682,15 @@ suite('msgpackr basic tests', function() {
 		serialized = packr.pack(new Date(0x400000000 * 1000));
 		assert.equal(serialized.length, 15);
 	});
+	test('timestamps with sub-millisecond nanoseconds round down', function(){
+		// as written by other encoders (here Python msgpack) that keep nanoseconds
+		let date = unpack(Buffer.from('c70cff3b9ac618ffffffffffffffff', 'hex'));
+		assert.equal(date.toISOString(), '1969-12-31T23:59:59.999Z');
+		date = unpack(Buffer.from('c70cff00000001ffffffffffffffff', 'hex'));
+		assert.equal(date.toISOString(), '1969-12-31T23:59:59.000Z');
+		date = unpack(Buffer.from('d7ffee6b27ffe4e6b07f', 'hex'));
+		assert.equal(date.toISOString(), '2499-12-31T23:59:59.999Z');
+	});
 	test('map/date with options', function(){
 		var map = new Map();
 		map.set(4, 'four');
