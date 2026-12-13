@@ -1196,6 +1196,11 @@ currentExtensions[0x69] = (data) => {
 		target = new Map();
 	else if ((token >= 0xc7 && token <= 0xc9 || token >= 0xd4 && token <= 0xd8) && src[position + 1] === 0x73)
 		target = new Set();
+	else if (token == 0xd4 && src[position + 1] === 0x65)
+		// The error extension is a fixext1 tag followed by the error data. An Error placeholder is
+		// needed here because an Error's name, message and cause are not enumerable, so a cycle
+		// can not be filled in with Object.assign (see below).
+		target = new Error();
 	else
 		target = {};
 
@@ -1205,6 +1210,16 @@ currentExtensions[0x69] = (data) => {
 	if (!refEntry.used) {
 		// no cycle, can just use the returned read object
 		return refEntry.target = targetProperties; // replace the placeholder with the real one
+	} else if (target instanceof Error && targetProperties instanceof Error) {
+		// The cycle refers to the placeholder, so it is the object that has to be returned. Copy the
+		// error onto it: name, message and cause are not enumerable, so Object.assign would leave an
+		// empty plain object.
+		Object.setPrototypeOf(target, Object.getPrototypeOf(targetProperties));
+		for (let key of ['name', 'message', 'cause', 'errors']) {
+			let descriptor = Object.getOwnPropertyDescriptor(targetProperties, key);
+			if (descriptor)
+				Object.defineProperty(target, key, descriptor);
+		}
 	} else {
 		// there is a cycle, so we have to assign properties to original target
 		Object.assign(target, targetProperties);
