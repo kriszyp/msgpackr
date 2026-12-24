@@ -75,7 +75,7 @@ export class Unpackr {
 				start = options.start || 0;
 				end = options.end;
 			}
-			let sourceLength = Math.max((end > 0 ? Math.min(end, source.byteLength) : source.byteLength) - start, 0) || 0;
+			let sourceLength = Math.max((end > 0 ? Math.min(end, source.byteLength) : source.byteLength) - start, 0);
 			return saveState(() => {
 				clearSource();
 				try {
@@ -148,7 +148,7 @@ export class Unpackr {
 						nestedUnpackErrors.add(error);
 					throw error;
 				}
-			}, source.byteLength || 0);
+			}, source.byteLength);
 		}
 		let values, lastPosition = 0;
 		try {
@@ -658,7 +658,7 @@ export function loadStructures() {
 		// save the state in case getStructures modifies our buffer
 		src = null;
 		return currentUnpackr.getStructures();
-	});
+	}, 0, true);
 	return currentStructures = currentUnpackr._mergeStructures(loadedStructures, currentStructures);
 }
 
@@ -1047,7 +1047,7 @@ function readOnlyJSString() {
 				throw new Error('Expected string');
 		}
 	}
-	let end = position + length;
+	let end = position + (length < 0 ? 1 : length); // an invalid token has a negative length, and reads one byte
 	if (!(end <= srcEnd)) throw endOfMessagePackError(end); // or the length itself is missing
 	// any number of bundles can refer to the same strings, and only the first read of them is not expansion
 	if (length > 0 && position < bundlesEnd) spendCopy(Math.min(length, bundlesEnd - position), 1);
@@ -1161,10 +1161,9 @@ function spendCopy(count, bytesPerItem) {
 }
 // A reference to a large bigint takes a few bytes, but each conversion makes a new string.
 function bigintToString(value) {
-	let string = value.toString();
-	// each source byte makes up to three digits, and the conversion is much slower than a copy
-	spendCopy(Math.ceil(string.length / 3), 24);
-	return string;
+	// charged first, as this is much slower than a copy; each source byte makes up to three digits
+	spendCopy(BigInt.asIntN(64, value) === value ? 7 : Math.ceil(value.toString(16).length * 0.4), 24);
+	return value.toString();
 }
 // Converting an array to a string takes exponential time if it has nested references to the same arrays.
 function scalar(value) {
@@ -1180,7 +1179,7 @@ function asSafeString(property) {
 	if (typeof property === 'number' || typeof property === 'boolean') return property.toString();
 	if (property == null) return property + '';
 	if (currentUnpackr.allowArraysInMapKeys && Array.isArray(property)) {
-		spendCopy(property.reduce((total, item) => total + (Array.isArray(item) ? item.length : 1), 0), 8);
+		spendCopy(property.reduce((total, item) => total + (Array.isArray(item) ? item.length : 1), 0), 32);
 		let items = property.flat();
 		if (items.every(item => ['string', 'number', 'boolean', 'bigint'].includes(typeof item))) {
 			spendCopy(items.reduce((total, item) => total + (typeof item === 'string' ? item.length : 0), 0), 1);
@@ -1192,7 +1191,7 @@ function asSafeString(property) {
 // the registration of the record definition extension (as "r")
 const recordDefinition = (id, highByte) => {
 	let keys = readExtensionArray();
-	spendCopy(keys.length, 8);
+	spendCopy(keys.length, 32);
 	let structure = keys.map(asSafeString); // ensure that all keys are strings and that the array is mutable
 	let firstByte = id;
 	if (highByte !== undefined) {
@@ -1291,7 +1290,8 @@ currentExtensions[0x69] = (data) => {
 		target = [];
 	else if (token >= 0x80 && token < 0x90 || token == 0xde || token == 0xdf)
 		target = new Map();
-	else if (src[position + (token >= 0xd4 && token <= 0xd8 ? 1 : token === 0xc7 ? 2 : token === 0xc8 ? 3 : token === 0xc9 ? 5 : NaN)] === 0x73)
+	else if ((token >= 0xd4 && token <= 0xd8 || token >= 0xc7 && token <= 0xc9) &&
+			src[position + (token >= 0xd4 ? 1 : token === 0xc7 ? 2 : token === 0xc8 ? 3 : 5)] === 0x73)
 		target = new Set();
 	else
 		target = {};
@@ -1388,11 +1388,11 @@ currentExtensions[0xff] = (data) => {
 // currentExtensions[0x52] = () =>
 
 const copiedSources = new WeakSet();
-// sourceLength is the length of the nested source, or undefined if the callback loads data of the application
-function saveState(callback, sourceLength) {
-	let independent = betweenValues || sourceLength === undefined;
+function saveState(callback, sourceLength, loading) {
+	let independent = betweenValues || loading;
 	let nestedAllowance = 0;
 	if (!independent) {
+		if (!(sourceLength >= 0 && sourceLength < Infinity)) sourceLength = 0; // not a valid source
 		// an embedded source is part of the outer source, so unpacking it again (from a reference) is expansion
 		nestedAllowance = Math.min(sourceLength, copyAllowance);
 		spendCopy(sourceLength, 1);

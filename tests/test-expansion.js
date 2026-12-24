@@ -111,9 +111,10 @@ suite('expansion limits', function() {
 
 	test('an extension that catches an invalid source does not disable the limit', () => {
 		class Catching {}
-		addExtension({ Class: Catching, type: 0x33, pack: () => Buffer.alloc(0), read: data => { try { return unpack(data); } catch { return null; } } });
+		addExtension({ Class: Catching, type: 0x33, pack: () => Buffer.alloc(0), read: data => { try { return data.many ? unpackMultiple(data) : unpack(data); } catch { return null; } } });
 		const sets = repeat(1000, Buffer.concat([hex('d47300'), reference(1)]));
-		assert.throws(() => unpack(array([shared(1, packed(repeat(100000, 1))), hex('d43300a161'), ...sets])), expansionError);
+		for (const invalid of ['a', { byteLength: 'x', many: true }, { byteLength: -1e15, many: true }, { byteLength: -1e15 }])
+			assert.throws(() => unpack(array([shared(1, packed(repeat(100000, 1))), hex('d43300'), packed(invalid), ...sets])), expansionError);
 	});
 
 	test('a bundle can not move back to repeat values', () => {
@@ -136,6 +137,7 @@ suite('expansion limits', function() {
 			}
 			if (end <= source.length) assert.notInclude(text, 'xx', 'end ' + end);
 		}
+		assert.throws(() => unpack(hex('92d66200000010c1ffd66200000006c101a0a100580059'), { end: 20 }), /Unexpected end/);
 		// the first string is past the end, and the second bundle is within it
 		assert.throws(() => unpack(hex('92d66200000011c103d66200000006c101a0a161a0a3616263'), { end: 20 }), /Unexpected end/);
 		const bundler = new Packr({ bundleStrings: true, moreTypes: true });
@@ -238,6 +240,14 @@ suite('expansion limits', function() {
 			assert.throws(() => unpack(source(100)), expansionError);
 		}), expansionError);
 		assert.strictEqual(count, 120);
+	});
+
+	test('int64 and larger map keys without references are never limited', () => {
+		const count = 600000;
+		const map = new Map(Array.from({ length: count }, (_, i) => [2n ** 62n + BigInt(i), 1]));
+		for (let i = 0; i < 1000; i++) map.set(2n ** BigInt(70 + i), 1);
+		const object = new Unpackr({ mapsAsObjects: true }).unpack(packr.pack(map));
+		assert.strictEqual(Object.keys(object).length, count + 1000);
 	});
 
 	test('packed data without references is never limited', () => {
