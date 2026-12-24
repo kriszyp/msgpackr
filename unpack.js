@@ -16,6 +16,7 @@ var srcString;
 var srcStringStart = 0;
 var srcStringEnd = 0;
 var bundledStrings;
+var bundlesEnd = 0; // the furthest position that bundled strings were read to
 var referenceMap;
 var currentExtensions = [];
 var dataView;
@@ -25,9 +26,10 @@ var arrayAllocationBudget;
 const MAX_EXPANSION = 0x4000000;
 const MAX_COMPILED_KEYS_LENGTH = 0x100000; // referenced keys can repeat, so the source compiled by one call needs a limit
 var expansionBudget = MAX_EXPANSION;
-var copyAllowance = 0; // items that can still be copied without being expansion, see spendCopy
+var copyAllowance = 0;
 var compiledKeysBudget = MAX_COMPILED_KEYS_LENGTH;
 var nestedDepth = 0;
+var betweenValues = false; // in a forEach callback, where anything unpacked is independent of the sequence
 var fragmentEnd = 0;
 var defaultOptions = {
 	useRecords: false,
@@ -106,6 +108,7 @@ export class Unpackr {
 		srcString = null;
 		strings = EMPTY_ARRAY;
 		bundledStrings = null;
+		bundlesEnd = 0;
 		src = source;
 		// this provides cached access to the data view for a buffer if it is getting reused, which is a recommend
 		// technique for getting data from a database where it can be copied into an existing buffer instead of creating
@@ -154,12 +157,15 @@ export class Unpackr {
 			let value = this ? this.unpack(source, size) : defaultUnpackr.unpack(source, size);
 			if (forEach) {
 				let end = position;
-				if (callForEach(forEach, value, lastPosition, end) === false) return;
+				betweenValues = src !== null;
+				if (forEach(value, lastPosition, end) === false) return;
 				while(end < size) {
 					lastPosition = end;
+					betweenValues = false;
 					value = checkedRead();
 					end = position;
-					if (callForEach(forEach, value, lastPosition, end) === false) {
+					betweenValues = src !== null;
+					if (forEach(value, lastPosition, end) === false) {
 						return;
 					}
 				}
@@ -182,6 +188,7 @@ export class Unpackr {
 			throw error;
 		} finally {
 			sequentialMode = false;
+			betweenValues = false;
 			clearSource();
 		}
 	}
@@ -217,21 +224,6 @@ export class Unpackr {
 		return this.unpack(source, options);
 	}
 }
-// Anything a forEach callback unpacks is independent of the sequence, so it does not share the budget of the sequence.
-function callForEach(forEach, value, start, end) {
-	if (nestedDepth) return forEach(value, start, end);
-	let savedCopyAllowance = copyAllowance;
-	let savedExpansionBudget = expansionBudget;
-	let savedCompiledKeysBudget = compiledKeysBudget;
-	copyAllowance = Infinity;
-	expansionBudget = MAX_EXPANSION;
-	compiledKeysBudget = MAX_COMPILED_KEYS_LENGTH;
-	let result = forEach(value, start, end); // if this throws, the sequence ends
-	copyAllowance = savedCopyAllowance;
-	expansionBudget = savedExpansionBudget;
-	compiledKeysBudget = savedCompiledKeysBudget;
-	return result;
-}
 export function getPosition() {
 	return position;
 }
@@ -254,6 +246,8 @@ export function checkedRead(options) {
 		} else
 			result = read();
 		if (bundledStrings) { // bundled strings to skip past
+			// going back would read the same values again
+			if (position >= bundledStrings.postBundlePosition) throw new Error('Unexpected bundle position');
 			position = bundledStrings.postBundlePosition;
 			bundledStrings = null;
 		}
@@ -276,11 +270,14 @@ export function checkedRead(options) {
 		} else if (!sequentialMode) {
 			let jsonView;
 			try {
-				// repeated references are written in full each time, so stop well past what the source itself can hold
-				let remaining = srcEnd * 16 + 1000;
+				let remaining = 100000; // repeated references are written in full each time
 				jsonView = JSON.stringify(result, (key, value) => {
 					if (typeof value === 'bigint') value = `${value}n`;
-					remaining -= 1 + (typeof value === 'string' ? value.length : 0) + (key.length > 100 ? key.length : 0);
+					remaining -= 1 + key.length + (value && value.type === 'Buffer' && Array.isArray(value.data) ? value.data.length : 0);
+					if (typeof value === 'string' || Array.isArray(value)) {
+						value = value.slice(0, 100);
+						remaining -= value.length;
+					}
 					if (remaining < 0) throw new Error('Value is too large');
 					return value;
 				}).slice(0, 100);
@@ -1050,8 +1047,11 @@ function readOnlyJSString() {
 				throw new Error('Expected string');
 		}
 	}
-	// any number of bundles can refer to the same strings
-	spendCopy(Math.max(Math.min(length, srcEnd - position), 0), 1);
+	let end = position + length;
+	if (!(end <= srcEnd)) throw endOfMessagePackError(end); // or the length itself is missing
+	// any number of bundles can refer to the same strings, and only the first read of them is not expansion
+	spendCopy(Math.min(length, Math.max(bundlesEnd - position, 0)), 1);
+	if (end > bundlesEnd) bundlesEnd = end;
 	return readStringJS(length);
 }
 
@@ -1162,7 +1162,8 @@ function spendCopy(count, bytesPerItem) {
 // A reference to a large bigint takes a few bytes, but each conversion makes a new string.
 function bigintToString(value) {
 	let string = value.toString();
-	if (string.length > 100) spendCopy(string.length, 1);
+	// each source byte makes up to three digits, and the conversion is much slower than a copy
+	if (string.length > 100) spendCopy(Math.ceil(string.length / 3), 24);
 	return string;
 }
 // Converting an array to a string takes exponential time if it has nested references to the same arrays.
@@ -1178,17 +1179,21 @@ function asSafeString(property) {
 	if (typeof property === 'bigint') return bigintToString(property);
 	if (typeof property === 'number' || typeof property === 'boolean') return property.toString();
 	if (property == null) return property + '';
-	if (currentUnpackr.allowArraysInMapKeys && Array.isArray(property) && property.flat().every(item => ['string', 'number', 'boolean', 'bigint'].includes(typeof item))) {
-		let items = property.flat().map(asSafeString);
-		spendCopy(items.reduce((total, item) => total + item.length + 1, 0), 1);
-		return items.toString();
+	if (currentUnpackr.allowArraysInMapKeys && Array.isArray(property)) {
+		spendCopy(property.reduce((total, item) => total + (Array.isArray(item) ? item.length : 1), 0), 8);
+		let items = property.flat();
+		if (items.every(item => ['string', 'number', 'boolean', 'bigint'].includes(typeof item))) {
+			spendCopy(items.reduce((total, item) => total + (typeof item === 'string' ? item.length : 0), 0), 1);
+			return items.map(asSafeString).toString();
+		}
 	}
 	throw new Error(`Invalid property type for record: ${typeof property}. A MessagePack map with non-string keys can be decoded as a Map with mapsAsObjects: false`);
 }
 // the registration of the record definition extension (as "r")
 const recordDefinition = (id, highByte) => {
-	let structure = readExtensionArray().map(asSafeString); // ensure that all keys are strings and
-	// that the array is mutable
+	let keys = readExtensionArray();
+	spendCopy(keys.length, 8);
+	let structure = keys.map(asSafeString); // ensure that all keys are strings and that the array is mutable
 	let firstByte = id;
 	if (highByte !== undefined) {
 		id = id < 32 ? -((highByte << 5) + id) : ((highByte << 5) + id);
@@ -1250,21 +1255,19 @@ let errors = {
 };
 currentExtensions[0x65] = () => {
 	let [name, message, cause, aggregated] = readExtensionArray();
-	// the message of a packed error can be any value, but must not be converted to a string
 	message = message !== null && typeof message === 'object' ? '[object Object]' : scalar(message);
 	if (name === 'AggregateError' && errors.AggregateError) {
 		// AggregateError(errors, message, options): the flat [name, message, cause] shape used for
 		// other errors would put the message where the iterable goes, which is how a round-tripped
 		// AggregateError ended up with message "[object Object]" and errors spelling out the message.
 		// A payload written before errors were carried has only three entries; give it an empty list.
-		aggregated = aggregated || [];
-		if (!Array.isArray(aggregated)) throw new Error('Aggregated errors must be an array');
-		spendCopy(aggregated.length, 8);
-		return new errors.AggregateError(aggregated, message, { cause });
+		let error = new errors.AggregateError([], message, { cause });
+		if (aggregated) error.errors = aggregated; // the constructor would copy it, and it can be a shared reference
+		return error;
 	}
 	if (typeof name !== 'string' || !errors[name]) {
 		let error = Error(message, { cause });
-		error.name = name;
+		if (name === null || typeof name !== 'object') error.name = name; // reading the stack converts it to a string
 		return error;
 	}
 	return errors[name](message, { cause });
@@ -1301,9 +1304,11 @@ currentExtensions[0x69] = (data) => {
 		return refEntry.target = targetProperties; // replace the placeholder with the real one
 	} else {
 		// there is a cycle, so we have to assign properties to original target
-		if (targetProperties !== null && typeof targetProperties === 'object') // nested ids can each copy the same value
+		if (targetProperties !== null && typeof targetProperties === 'object') {
+			// nested ids can each copy the same value
 			spendCopy(Array.isArray(targetProperties) ? targetProperties.length : Object.keys(targetProperties).length, 64);
-		Object.assign(target, targetProperties);
+			Object.assign(target, targetProperties);
+		}
 	}
 
 	// copy over map/set entries if we're able to
@@ -1382,10 +1387,12 @@ currentExtensions[0xff] = (data) => {
 // registration of bulk record definition?
 // currentExtensions[0x52] = () =>
 
-// sourceLength is the length of the nested source, or undefined if the callback only loads data of the application
+const copiedSources = new WeakSet();
+// sourceLength is the length of the nested source, or undefined if the callback loads data of the application
 function saveState(callback, sourceLength) {
-	let nestedAllowance = Infinity;
-	if (sourceLength >= 0) {
+	let independent = betweenValues || sourceLength === undefined;
+	let nestedAllowance = 0;
+	if (!independent) {
 		// an embedded source is part of the outer source, so unpacking it again (from a reference) is expansion
 		nestedAllowance = Math.min(sourceLength, copyAllowance);
 		spendCopy(sourceLength, 1);
@@ -1401,18 +1408,28 @@ function saveState(callback, sourceLength) {
 	let savedStrings = strings;
 	let savedReferenceMap = referenceMap;
 	let savedBundledStrings = bundledStrings;
+	let savedBundlesEnd = bundlesEnd;
 	let savedArrayAllocationBudget = arrayAllocationBudget;
 
 	// TODO: We may need to revisit this if we do more external calls to user code (since it could be slow)
-	let savedSrc = new Uint8Array(src.slice(0, srcEnd)); // we copy the data in case it changes while external data is processed
+	let savedSrc = src;
+	if (!copiedSources.has(src)) { // we copy the data in case it changes while external data is processed
+		savedSrc = new Uint8Array(src.slice(0, srcEnd));
+		copiedSources.add(savedSrc);
+	}
 	let savedStructures = currentStructures;
 	let savedStructuresContents = currentStructures.slice(0, currentStructures.length);
 	let savedPackr = currentUnpackr;
 	let savedSequentialMode = sequentialMode;
 	let savedFragmentEnd = fragmentEnd;
 	let savedCopyAllowance = copyAllowance;
+	let savedNestedDepth = nestedDepth;
+	let savedBetweenValues = betweenValues;
+	let savedExpansionBudget = expansionBudget;
+	let savedCompiledKeysBudget = compiledKeysBudget;
 	fragmentEnd = 0;
-	nestedDepth++;
+	nestedDepth = independent ? 0 : nestedDepth + 1; // at zero, each unpack starts with its own budget
+	betweenValues = false;
 	copyAllowance = nestedAllowance;
 	try {
 		return callback();
@@ -1423,7 +1440,12 @@ function saveState(callback, sourceLength) {
 			nestedUnpackErrors.add(error);
 		throw error;
 	} finally {
-		nestedDepth--;
+		if (independent) {
+			expansionBudget = savedExpansionBudget;
+			compiledKeysBudget = savedCompiledKeysBudget;
+		}
+		nestedDepth = savedNestedDepth;
+		betweenValues = savedBetweenValues;
 		copyAllowance = savedCopyAllowance;
 		srcEnd = savedSrcEnd;
 		position = savedPosition;
@@ -1434,6 +1456,7 @@ function saveState(callback, sourceLength) {
 		strings = savedStrings;
 		referenceMap = savedReferenceMap;
 		bundledStrings = savedBundledStrings;
+		bundlesEnd = savedBundlesEnd;
 		arrayAllocationBudget = savedArrayAllocationBudget;
 		src = savedSrc;
 		sequentialMode = savedSequentialMode;

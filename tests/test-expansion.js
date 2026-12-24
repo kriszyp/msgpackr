@@ -45,11 +45,67 @@ suite('expansion limits', function() {
 		assert.throws(() => unpack(source(1000)), expansionError);
 	});
 
-	test('aggregated errors from a referenced array are limited', () => {
-		const source = count => array([shared(1, packed(repeat(100000, 1))),
-			...repeat(count, Buffer.concat([hex('d4650094'), packed('AggregateError'), hex('a0c0'), reference(1)]))]);
-		assert.strictEqual(unpack(source(2))[2].errors.length, 100000);
-		assert.throws(() => unpack(source(1000)), expansionError);
+	test('aggregated errors share a referenced array', () => {
+		const source = array([shared(1, packed(repeat(100000, 1))),
+			...repeat(1000, Buffer.concat([hex('d4650094'), packed('AggregateError'), hex('a0c0'), reference(1)]))]);
+		const result = unpack(source);
+		assert.instanceOf(result[1000], AggregateError);
+		assert.strictEqual(result[1000].errors, result[0]);
+		assert.deepEqual(unpack(packed(new AggregateError([1, 'b'], 'text'))).errors, [1, 'b']);
+	});
+
+	test('nested record definitions with referenced keys are limited', () => {
+		const definition = Buffer.concat([hex('d47240'), reference(1)]);
+		const source = array([shared(1, packed(repeat(100000, ''))), ...repeat(2000, definition)]);
+		assert.throws(() => new Unpackr().unpack(source), expansionError);
+	});
+
+	test('a missing bundled string length does not disable the limit', () => {
+		const sets = array([shared(1, packed(repeat(100000, 1))), ...repeat(1000, Buffer.concat([hex('d47300'), reference(1)]))]);
+		const source = Buffer.concat([hex('92'), hex('d662'), uint32(sets.length + 4 + 1), hex('01'), sets, hex('a0d9')]);
+		assert.throws(() => unpack(source), /Unexpected end/);
+	});
+
+	test('a bundle can not move back to repeat values', () => {
+		const back = Buffer.concat([hex('a0a0'), hex('d662'), uint32(-4 >>> 0), hex('01')]);
+		assert.throws(() => unpackMultiple(Buffer.concat([back, back])), /Unexpected bundle position|Expected string/);
+		const self = Buffer.concat([hex('a0a0'), hex('d662'), uint32(-8 + 4 >>> 0), hex('01')]);
+		let count = 0;
+		assert.throws(() => unpackMultiple(self, () => { if (++count > 10) throw new Error('Repeated'); }), /Unexpected bundle position/);
+	});
+
+	test('a cut-off bundled string is incomplete, and is not read past the end', () => {
+		const source = Buffer.concat([hex('92'), hex('d662'), uint32(18), hex('c1d041'), hex('d662'), uint32(9), hex('c10000'), hex('a0d941a0a0')]);
+		const larger = Buffer.concat([source, Buffer.alloc(80, 120)]);
+		for (let start = 1; start < source.length; start++) {
+			try {
+				const result = unpack(larger, { start: 0, end: start });
+				assert.notInclude(JSON.stringify(result), 'xxx');
+			} catch (error) {
+				assert.notInstanceOf(error, assert.AssertionError || class {});
+			}
+		}
+		const bundler = new Packr({ bundleStrings: true, moreTypes: true });
+		const data = [/a (longer) regular expression/, Buffer.alloc(50), 'some text'];
+		const complete = Buffer.from(bundler.pack(data));
+		assert.deepEqual(bundler.unpack(complete), data);
+		for (let end = 1; end < complete.length; end++) {
+			try {
+				bundler.unpack(complete, { start: 0, end });
+				assert.fail('expected an error');
+			} catch (error) {
+				assert.isTrue(error.incomplete, end + ' ' + error);
+			}
+		}
+	});
+
+	test('nested unpacks copy the source once', () => {
+		class Small {}
+		addExtension({ Class: Small, type: 0x32, pack: () => Buffer.alloc(0), unpack: data => unpack(data) });
+		const source = array([packed(Buffer.alloc(4000000)), ...repeat(20000, hex('d43201'))]);
+		const start = Date.now();
+		assert.strictEqual(unpack(source)[20000], 1);
+		assert.isBelow(Date.now() - start, 3000);
 	});
 
 	test('conversions of a referenced value are limited', () => {
@@ -77,6 +133,8 @@ suite('expansion limits', function() {
 		assert.deepEqual(unpackr.unpack(packr.pack(new Map([[['a', 1, ['b', true]], 1]]))), { 'a,1,b,true': 1 });
 		const source = Buffer.concat([hex('82'), hex('01'), shared(1, packed(longString)), array(repeat(1000, reference(1))), hex('01')]);
 		assert.throws(() => unpackr.unpack(source), expansionError);
+		const inner = shared(1, packed(repeat(100000, 1)));
+		assert.throws(() => unpackr.unpack(Buffer.concat([hex('82'), hex('01'), inner, array(repeat(1000, reference(1))), hex('01')])), expansionError);
 	});
 
 	test('a repeated long record key is not compiled', () => {
@@ -103,7 +161,7 @@ suite('expansion limits', function() {
 
 	test('the preview of extra data does not write references without bound', () => {
 		assert.throws(() => unpack(Buffer.concat([sharedNesting(), hex('00')])), /end of buffer not reached \(JSON view not available/);
-		assert.throws(() => unpack(Buffer.concat([array([shared(1, packed(longString)), ...repeat(1000, reference(1))]), hex('00')])), /end of buffer not reached \(JSON view not available/);
+		assert.throws(() => unpack(Buffer.concat([array([shared(1, packed(longString)), ...repeat(1000, reference(1))]), hex('00')])), /end of buffer not reached \["x{98}$/);
 		assert.throws(() => unpack(Buffer.concat([packed({ name: 'value', list: repeat(1000, 1.5) }), hex('00')])), /end of buffer not reached {"name":"value","list":\[1.5/);
 	});
 
@@ -120,12 +178,13 @@ suite('expansion limits', function() {
 		assert.strictEqual(unpack(value).length, 40);
 		assert.strictEqual(unpackMultiple(Buffer.concat([value])).length, 1);
 		assert.throws(() => unpackMultiple(Buffer.concat([value, value, value])), expansionError);
-		// a callback has its own budget
+		// each unpack in a callback has its own budget, and leaves that of the sequence
 		let count = 0;
-		unpackMultiple(packed(1), () => {
-			for (let i = 0; i < 4; i++) count += unpack(value).length;
-		});
-		assert.strictEqual(count, 160);
+		assert.throws(() => unpackMultiple(Buffer.concat([value, value, value]), () => {
+			for (let i = 0; i < 3; i++) count += unpack(value).length;
+			assert.throws(() => unpack(source(100)), expansionError);
+		}), expansionError);
+		assert.strictEqual(count, 120);
 	});
 
 	test('packed data without references is never limited', () => {
@@ -140,7 +199,7 @@ suite('expansion limits', function() {
 				set: new Set(values),
 				sets: values.slice(0, 1000).map(i => new Set([i])),
 				bigints: values.slice(0, 100).map(i => 1n << BigInt(i * 20 + 70)),
-				regexps: values.slice(0, 100).map(i => new RegExp('a'.repeat(1000) + i))
+				regexps: values.slice(0, 1000).map(i => new RegExp('a'.repeat(4000) + i))
 			};
 			assert.deepEqual(packr.unpack(packr.pack(data)), data);
 			if (options.structuredClone) {
@@ -160,7 +219,6 @@ suite('extensions do not convert arrays or objects', function() {
 		'regexp content': [hex('d4780001')],
 		'set content': [hex('d47300'), packed('abc')],
 		'error content': [hex('d4650001')],
-		'aggregated errors': [hex('d4650094'), packed('AggregateError'), hex('a0c0'), packed('abc')],
 		'record keys': [hex('d47240'), packed('a'), hex('01')],
 		'map key': [hex('81'), nested, hex('01')],
 		'bundled string length': [hex('d662'), uint32(nested.length + 5 - 4), hex('c1'), nested, hex('a0a0')]
@@ -174,7 +232,7 @@ suite('extensions do not convert arrays or objects', function() {
 	test('error names and messages', () => {
 		const error = (name, message) => unpack(Buffer.concat([hex('d4650093'), name, message, hex('c0')]));
 		assert.strictEqual(error(packed('TypeError'), nested).message, '[object Object]');
-		assert.isArray(error(nested, packed('text')).name);
+		assert.strictEqual(String(error(nested, packed('text'))), 'Error: text');
 		const typeError = error(packed('TypeError'), packed('text'));
 		assert.instanceOf(typeError, TypeError);
 		assert.strictEqual(typeError.message, 'text');
