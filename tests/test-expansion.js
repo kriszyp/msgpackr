@@ -66,6 +66,56 @@ suite('expansion limits', function() {
 		assert.throws(() => unpack(source), /Unexpected end/);
 	});
 
+	test('a set target is only used for a set', () => {
+		// an id extension with a length of 0x73, which is the type of a set
+		const levels = 100;
+		const idWithLength = id => Buffer.concat([hex('c77369'), Buffer.alloc(111), uint32(id)]);
+		const values = array([...Array.from({ length: levels }, (_, i) => reference(i)), ...repeat(100, hex('01'))]);
+		const source = Buffer.concat([...Array.from({ length: levels }, (_, i) => idWithLength(i)), hex('d47300'), values]);
+		const OriginalAdd = Set.prototype.add;
+		let added = 0;
+		Set.prototype.add = function(value) {
+			added++;
+			return OriginalAdd.call(this, value);
+		};
+		try {
+			unpack(source);
+		} finally {
+			Set.prototype.add = OriginalAdd;
+		}
+		assert.isBelow(added, 1000);
+		const cyclic = new Set([1, 2]);
+		cyclic.add(cyclic);
+		const cloner = new Packr({ structuredClone: true });
+		const result = cloner.unpack(cloner.pack(cyclic));
+		assert.isTrue(result.has(result) && result.has(2) && result.size === 3);
+	});
+
+	test('a bundled string with an invalid token does not add to the limit', () => {
+		const count = 14000;
+		const sets = repeat(500, Buffer.concat([hex('d47300'), reference(1)]));
+		const setsLength = Buffer.concat(sets).length;
+		// each has the value 1, and refers to the invalid tokens at the end
+		const invalid = Array.from({ length: count }, (_, i) => Buffer.concat([hex('d662'), uint32((count - i) * 7 - 6 + 4 + setsLength), hex('01')]));
+		const source = count => Buffer.concat([array([shared(1, packed(repeat(10000, 1))), ...invalid.slice(-count), ...sets]), hex('00010001')]);
+		assert.throws(() => unpack(source(count)), expansionError);
+	});
+
+	test('a referenced bigint is not converted repeatedly for the preview', () => {
+		const large = shared(1, Buffer.concat([hex('c9'), uint32(0x80000), hex('42'), Buffer.alloc(0x80000, 0x55)]));
+		const start = Date.now();
+		assert.throws(() => unpack(Buffer.concat([array([large, ...repeat(1000, reference(1))]), hex('00')])), /end of buffer not reached \["large bigint"/);
+		assert.throws(() => unpack(Buffer.concat([packed([5n, 2n ** 64n - 1n]), hex('00')])), /\["5n","18446744073709551615n"\]/);
+		assert.isBelow(Date.now() - start, 3000);
+	});
+
+	test('an extension that catches an invalid source does not disable the limit', () => {
+		class Catching {}
+		addExtension({ Class: Catching, type: 0x33, pack: () => Buffer.alloc(0), read: data => { try { return unpack(data); } catch { return null; } } });
+		const sets = repeat(1000, Buffer.concat([hex('d47300'), reference(1)]));
+		assert.throws(() => unpack(array([shared(1, packed(repeat(100000, 1))), hex('d43300a161'), ...sets])), expansionError);
+	});
+
 	test('a bundle can not move back to repeat values', () => {
 		const back = Buffer.concat([hex('a0a0'), hex('d662'), uint32(-4 >>> 0), hex('01')]);
 		assert.throws(() => unpackMultiple(Buffer.concat([back, back])), /Unexpected bundle position|Expected string/);
@@ -77,14 +127,17 @@ suite('expansion limits', function() {
 	test('a cut-off bundled string is incomplete, and is not read past the end', () => {
 		const source = Buffer.concat([hex('92'), hex('d662'), uint32(18), hex('c1d041'), hex('d662'), uint32(9), hex('c10000'), hex('a0d941a0a0')]);
 		const larger = Buffer.concat([source, Buffer.alloc(80, 120)]);
-		for (let start = 1; start < source.length; start++) {
+		for (let end = 1; end < larger.length; end++) {
+			let text;
 			try {
-				const result = unpack(larger, { start: 0, end: start });
-				assert.notInclude(JSON.stringify(result), 'xxx');
+				text = JSON.stringify(unpack(larger, { start: 0, end }));
 			} catch (error) {
-				assert.notInstanceOf(error, assert.AssertionError || class {});
+				text = error.message;
 			}
+			if (end <= source.length) assert.notInclude(text, 'xx', 'end ' + end);
 		}
+		// the first string is past the end, and the second bundle is within it
+		assert.throws(() => unpack(hex('92d66200000011c103d66200000006c101a0a161a0a3616263'), { end: 20 }), /Unexpected end/);
 		const bundler = new Packr({ bundleStrings: true, moreTypes: true });
 		const data = [/a (longer) regular expression/, Buffer.alloc(50), 'some text'];
 		const complete = Buffer.from(bundler.pack(data));
@@ -221,7 +274,7 @@ suite('extensions do not convert arrays or objects', function() {
 		'error content': [hex('d4650001')],
 		'record keys': [hex('d47240'), packed('a'), hex('01')],
 		'map key': [hex('81'), nested, hex('01')],
-		'bundled string length': [hex('d662'), uint32(nested.length + 5 - 4), hex('c1'), nested, hex('a0a0')]
+		'bundled string length': [hex('d662'), uint32(nested.length + 5), hex('c1'), nested, hex('a0a0')]
 	};
 	for (const label in cases) {
 		test(label, () => {

@@ -75,7 +75,7 @@ export class Unpackr {
 				start = options.start || 0;
 				end = options.end;
 			}
-			let sourceLength = Math.max((end > 0 ? Math.min(end, source.byteLength) : source.byteLength) - start, 0);
+			let sourceLength = Math.max((end > 0 ? Math.min(end, source.byteLength) : source.byteLength) - start, 0) || 0;
 			return saveState(() => {
 				clearSource();
 				try {
@@ -148,7 +148,7 @@ export class Unpackr {
 						nestedUnpackErrors.add(error);
 					throw error;
 				}
-			}, source.length);
+			}, source.byteLength || 0);
 		}
 		let values, lastPosition = 0;
 		try {
@@ -272,7 +272,7 @@ export function checkedRead(options) {
 			try {
 				let remaining = 100000; // repeated references are written in full each time
 				jsonView = JSON.stringify(result, (key, value) => {
-					if (typeof value === 'bigint') value = `${value}n`;
+					if (typeof value === 'bigint') value = BigInt.asIntN(128, value) === value ? `${value}n` : 'large bigint';
 					remaining -= 1 + key.length + (value && value.type === 'Buffer' && Array.isArray(value.data) ? value.data.length : 0);
 					if (typeof value === 'string' || Array.isArray(value)) {
 						value = value.slice(0, 100);
@@ -1050,7 +1050,7 @@ function readOnlyJSString() {
 	let end = position + length;
 	if (!(end <= srcEnd)) throw endOfMessagePackError(end); // or the length itself is missing
 	// any number of bundles can refer to the same strings, and only the first read of them is not expansion
-	spendCopy(Math.min(length, Math.max(bundlesEnd - position, 0)), 1);
+	if (length > 0 && position < bundlesEnd) spendCopy(Math.min(length, bundlesEnd - position), 1);
 	if (end > bundlesEnd) bundlesEnd = end;
 	return readStringJS(length);
 }
@@ -1163,7 +1163,7 @@ function spendCopy(count, bytesPerItem) {
 function bigintToString(value) {
 	let string = value.toString();
 	// each source byte makes up to three digits, and the conversion is much slower than a copy
-	if (string.length > 100) spendCopy(Math.ceil(string.length / 3), 24);
+	spendCopy(Math.ceil(string.length / 3), 24);
 	return string;
 }
 // Converting an array to a string takes exponential time if it has nested references to the same arrays.
@@ -1267,7 +1267,7 @@ currentExtensions[0x65] = () => {
 	}
 	if (typeof name !== 'string' || !errors[name]) {
 		let error = Error(message, { cause });
-		if (name === null || typeof name !== 'object') error.name = name; // reading the stack converts it to a string
+		if (name === null || typeof name !== 'object') error.name = scalar(name); // reading the stack converts it to a string
 		return error;
 	}
 	return errors[name](message, { cause });
@@ -1291,7 +1291,7 @@ currentExtensions[0x69] = (data) => {
 		target = [];
 	else if (token >= 0x80 && token < 0x90 || token == 0xde || token == 0xdf)
 		target = new Map();
-	else if ((token >= 0xc7 && token <= 0xc9 || token >= 0xd4 && token <= 0xd8) && src[position + 1] === 0x73)
+	else if (src[position + (token >= 0xd4 && token <= 0xd8 ? 1 : token === 0xc7 ? 2 : token === 0xc8 ? 3 : token === 0xc9 ? 5 : NaN)] === 0x73)
 		target = new Set();
 	else
 		target = {};
