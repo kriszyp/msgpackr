@@ -242,8 +242,26 @@ suite('expansion limits', function() {
 		assert.strictEqual(count, 120);
 	});
 
+	test('an array of empty arrays as a repeated map key is limited', () => {
+		const unpackr = new Unpackr({ allowArraysInMapKeys: true, mapsAsObjects: true });
+		const count = 20000;
+		const entries = repeat(count, Buffer.concat([reference(1), hex('01')]));
+		const source = Buffer.concat([hex('92'), shared(1, array(repeat(count, hex('90')))), hex('df'), uint32(count), ...entries]);
+		assert.throws(() => unpackr.unpack(source), expansionError);
+	});
+
+	test('a callback can detach the buffer of a value after a nested unpack', () => {
+		const values = [];
+		unpackMultiple(hex('01c4010203'), value => {
+			unpack(hex('05'));
+			if (typeof value === 'object') structuredClone(value.buffer, { transfer: [value.buffer] });
+			values.push(typeof value);
+		});
+		assert.deepEqual(values, ['number', 'object', 'number']);
+	});
+
 	test('int64 and larger map keys without references are never limited', () => {
-		const count = 600000;
+		const count = 800000;
 		const map = new Map(Array.from({ length: count }, (_, i) => [2n ** 62n + BigInt(i), 1]));
 		for (let i = 0; i < 1000; i++) map.set(2n ** BigInt(70 + i), 1);
 		const object = new Unpackr({ mapsAsObjects: true }).unpack(packr.pack(map));

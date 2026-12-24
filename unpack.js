@@ -1149,6 +1149,7 @@ function readKey() {
 // Account for copying unpacked data. Without references every item copied was read from its own byte of the source, so
 // only the copies beyond the source size are expansion.
 function spendCopy(count, bytesPerItem) {
+	if (!(count > 0)) return;
 	let excess = count - copyAllowance;
 	if (excess > 0) {
 		// compared before spending, as an extension may catch the error and continue
@@ -1162,7 +1163,7 @@ function spendCopy(count, bytesPerItem) {
 // A reference to a large bigint takes a few bytes, but each conversion makes a new string.
 function bigintToString(value) {
 	// charged first, as this is much slower than a copy; each source byte makes up to three digits
-	spendCopy(BigInt.asIntN(64, value) === value ? 7 : Math.ceil(value.toString(16).length * 0.4), 24);
+	spendCopy(BigInt.asIntN(65, value) === value ? 7 : Math.ceil(value.toString(16).length * 0.4), 24);
 	return value.toString();
 }
 // Converting an array to a string takes exponential time if it has nested references to the same arrays.
@@ -1179,10 +1180,10 @@ function asSafeString(property) {
 	if (typeof property === 'number' || typeof property === 'boolean') return property.toString();
 	if (property == null) return property + '';
 	if (currentUnpackr.allowArraysInMapKeys && Array.isArray(property)) {
-		spendCopy(property.reduce((total, item) => total + (Array.isArray(item) ? item.length : 1), 0), 32);
+		spendCopy(property.reduce((total, item) => total + (Array.isArray(item) ? item.length + 1 : 1), 0), 32);
 		let items = property.flat();
 		if (items.every(item => ['string', 'number', 'boolean', 'bigint'].includes(typeof item))) {
-			spendCopy(items.reduce((total, item) => total + (typeof item === 'string' ? item.length : 0), 0), 1);
+			spendCopy(items.reduce((total, item) => total + (typeof item === 'string' && item.length > 20 ? item.length : 0), 0), 1);
 			return items.map(asSafeString).toString();
 		}
 	}
@@ -1392,7 +1393,7 @@ function saveState(callback, sourceLength, loading) {
 	let independent = betweenValues || loading;
 	let nestedAllowance = 0;
 	if (!independent) {
-		if (!(sourceLength >= 0 && sourceLength < Infinity)) sourceLength = 0; // not a valid source
+		if (!(sourceLength >= 0 && sourceLength < Infinity)) sourceLength = 0;
 		// an embedded source is part of the outer source, so unpacking it again (from a reference) is expansion
 		nestedAllowance = Math.min(sourceLength, copyAllowance);
 		spendCopy(sourceLength, 1);
@@ -1413,7 +1414,7 @@ function saveState(callback, sourceLength, loading) {
 
 	// TODO: We may need to revisit this if we do more external calls to user code (since it could be slow)
 	let savedSrc = src;
-	if (!copiedSources.has(src)) { // we copy the data in case it changes while external data is processed
+	if (betweenValues || !copiedSources.has(src)) { // we copy the data in case it changes while external data is processed
 		savedSrc = new Uint8Array(src.slice(0, srcEnd));
 		copiedSources.add(savedSrc);
 	}
