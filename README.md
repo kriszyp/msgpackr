@@ -195,6 +195,8 @@ The following options properties can be provided to the Packr or Unpackr constru
 * `setAsEmptyObject` - Encodes JS `Set`s as empty objects (for back-compat with older libraries).
 * `allowArraysInMapKeys` - Allows arrays to be used as keys in Maps, as long as all elements are strings, numbers, booleans, or bigints. When enabled, such arrays are flattened and converted to a string representation.
 
+One `unpack` or `unpackMultiple` call may add at most about 64MB by copying or converting values that the source holds only once (such as a `Set` from an array that is referenced repeatedly), and throws an error past that, so a small message can not expand to fill all memory. Copies up to the size of the source are not counted, so this does not affect ordinary packed data. An extension that unpacks data from elsewhere (such as decompressed content) also spends from this limit once that data is larger than the source. Each `unpack` in an `unpackMultiple` callback or in `getStructures` has its own limit.
+
 ### 32-bit Float Options
 By default all non-integer numbers are serialized as 64-bit float (double). This is fast, and ensures maximum precision. However, often real-world data doesn't not need 64-bits of precision, and using 32-bit encoding can be much more space efficient. There are several options that provide more efficient encodings. Using the decimal rounding options for encoding and decoding provides lossless storage of common decimal representations like 7.99, in more efficient 32-bit format (rather than 64-bit). The `useFloat32` property has several possible options, available from the module as constants:
 ```js
