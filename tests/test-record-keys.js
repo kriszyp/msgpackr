@@ -39,6 +39,7 @@ suite('property names used by the record encoder', () => {
 		test(`${configuration} round trip a __keys__ property`, () => {
 			const encoder = configurations[configuration]();
 			const values = [{ a: 1 }, { a: 1, __keys__: 2 }, { a: 1, __keys__: 2, 0: 3 }, { a: 1, __keys__: { length: 4 } }, { __keys__: 5 }, { a: 6 }];
+			assert.deepEqual(encoder.decode(encoder.encode(values[1])), values[1]); // before { a: 1 } has a record
 			for (let i = 0; i < 3; i++) {
 				for (const value of values) assert.deepEqual(encoder.decode(encoder.encode(value)), value);
 				if (configuration !== 'sequential') assert.deepEqual(encoder.decode(encoder.encode(values)), values);
