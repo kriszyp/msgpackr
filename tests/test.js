@@ -301,6 +301,14 @@ suite('msgpackr basic tests', function() {
 		var deserialized = unpackr.unpack(serialized);
 		assert.deepEqual(deserialized, data);
 	});
+	test('sequential data stays readable after pack throws', function () {
+		let packr = new Packr({sequential: true});
+		let unpackr = new Unpackr({sequential: true});
+		assert.throws(() => packr.pack({foo: 1, bar: 2n ** 64n}), RangeError);
+		var data = {foo: 1, bar: 2};
+		assert.deepEqual(unpackr.unpack(packr.pack(data)), data);
+		assert.deepEqual(unpackr.unpack(packr.pack(data)), data);
+	});
 	test('pack/unpack with bundled strings and sequential', function () {
 		const options = {
 			bundleStrings: true,

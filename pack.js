@@ -181,6 +181,9 @@ export class Packr extends Unpackr {
 				instancePacking = false;
 				if (structures) {
 					resetStructures();
+					// the reader never gets the definitions written by a failed pack, so they have to be sent again
+					if (encodingError && isSequential)
+						structures.transitions = null;
 					if (pendingNestedStructures && !reentrantDepth) {
 						let toPromote = pendingNestedStructures;
 						pendingNestedStructures = null;
