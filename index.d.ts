@@ -63,8 +63,14 @@ export function decode(messagePack: Buffer | Uint8Array, options?: UnpackOptions
 export function addExtension(extension: Extension): void
 export function clearSource(): void
 export function roundFloat32(float32Number: number): number
-export function decodeIter(bufferIterator: Iterable<Buffer | Uint8Array> | Iterator<Buffer | Uint8Array> | AsyncIterable<Buffer | Uint8Array> | AsyncIterator<Buffer | Uint8Array>, options?: Options): AsyncGenerator<any>
-export function encodeIter(objectIterator: Iterable<Buffer | Uint8Array> | Iterator<Buffer | Uint8Array> | AsyncIterable<Buffer | Uint8Array> | AsyncIterator<Buffer | Uint8Array>, options?: Options): IterableIterator<Buffer> | Promise<AsyncIterableIterator<Buffer>>
+type SyncIteratorInput<T> = Iterable<T> | Iterator<T>
+type AsyncIteratorInput<T> = AsyncIterable<T> | AsyncIterator<T>
+export function decodeIter(bufferIterator: SyncIteratorInput<Buffer | Uint8Array>, options?: Options): Generator<any, void>
+export function decodeIter(bufferIterator: AsyncIteratorInput<Buffer | Uint8Array>, options?: Options): AsyncGenerator<any, void>
+export function decodeIter(bufferIterator: SyncIteratorInput<Buffer | Uint8Array> | AsyncIteratorInput<Buffer | Uint8Array>, options?: Options): Generator<any, void> | AsyncGenerator<any, void>
+export function encodeIter(objectIterator: SyncIteratorInput<unknown>, options?: Options): Generator<Buffer, void>
+export function encodeIter(objectIterator: AsyncIteratorInput<unknown>, options?: Options): AsyncGenerator<Buffer, void>
+export function encodeIter(objectIterator: SyncIteratorInput<unknown> | AsyncIteratorInput<unknown>, options?: Options): Generator<Buffer, void> | AsyncGenerator<Buffer, void>
 export const C1: {}
 export let isNativeAccelerationEnabled: boolean
 
