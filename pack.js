@@ -18,6 +18,8 @@ let packing = false;
 const MAX_BUNDLE_SIZE = 0x5500; // maximum characters such that the encoded bytes fits in 16 bits.
 const hasNonLatin = /[\u0080-\uFFFF]/;
 export const RECORD_SYMBOL = Symbol('record-id');
+// a symbol, so that it can not be mistaken for a transition to a property of that name
+const KEYS_SYMBOL = Symbol('keys');
 export class Packr extends Unpackr {
 	constructor(options) {
 		super(options);
@@ -201,7 +203,7 @@ export class Packr extends Unpackr {
 									keys.highByte = recordId >= 0x60 && useTwoByteRecords ? (recordId - 0x60) >> 5 : -1;
 									keys.isShared = true;
 									transition[RECORD_SYMBOL] = recordId;
-									transition.__keys__ = keys;
+									transition[KEYS_SYMBOL] = keys;
 									structures[sharedLength++] = keys;
 									structures.sharedLength = sharedLength;
 									hasSharedUpdate = true;
@@ -311,8 +313,8 @@ export class Packr extends Unpackr {
 						let recordId = transition[RECORD_SYMBOL];
 						savedRecordIds[i] = recordId;
 						transition[RECORD_SYMBOL] = 0;
-						if (recordId >= savedSharedLength + 0x40 && transition.__keys__)
-							savedOwnStructures[recordId - savedSharedLength - 0x40] = transition.__keys__;
+						if (recordId >= savedSharedLength + 0x40 && transition[KEYS_SYMBOL])
+							savedOwnStructures[recordId - savedSharedLength - 0x40] = transition[KEYS_SYMBOL];
 					}
 					recordIdsToRemove = [];
 					if (savedHasSharedUpdate && packr.saveStructures && savedTransitions) {
@@ -326,9 +328,9 @@ export class Packr extends Unpackr {
 								transition = transition[keys[j]];
 							}
 							if (transition && transition[RECORD_SYMBOL] === i + 0x40) {
-								savedUnsavedShared.push(transition, i + 0x40, transition.__keys__);
+								savedUnsavedShared.push(transition, i + 0x40, transition[KEYS_SYMBOL]);
 								transition[RECORD_SYMBOL] = 0;
-								transition.__keys__ = null;
+								transition[KEYS_SYMBOL] = null;
 							}
 						}
 					}
@@ -414,7 +416,7 @@ export class Packr extends Unpackr {
 						if (savedUnsavedShared) {
 							for (let i = 0, l = savedUnsavedShared.length; i < l; i += 3) {
 								savedUnsavedShared[i][RECORD_SYMBOL] = savedUnsavedShared[i + 1];
-								savedUnsavedShared[i].__keys__ = savedUnsavedShared[i + 2];
+								savedUnsavedShared[i][KEYS_SYMBOL] = savedUnsavedShared[i + 2];
 							}
 						}
 						recordIdsToRemove = savedRecordIdsToRemove;
@@ -984,7 +986,7 @@ export class Packr extends Unpackr {
 					target[position++] = recordId >> 5;
 				} else
 					target[position++] = recordId;
-			} else if (newRecord(transition, transition.__keys__ || Object.keys(object), newTransitions) === false) {
+			} else if (newRecord(transition, transition[KEYS_SYMBOL] || Object.keys(object), newTransitions) === false) {
 				return writePlainObject(object);
 			}
 			// now write the values
@@ -1064,7 +1066,7 @@ export class Packr extends Unpackr {
 			}
 			let highByte = keys.highByte = recordId >= 0x60 && useTwoByteRecords ? (recordId - 0x60) >> 5 : -1;
 			transition[RECORD_SYMBOL] = recordId;
-			transition.__keys__ = keys;
+			transition[KEYS_SYMBOL] = keys;
 			structures[recordId - 0x40] = keys;
 
 			if (recordId < sharedLimitId) {
