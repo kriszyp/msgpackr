@@ -24,6 +24,7 @@ suite('property names used by the record encoder', () => {
 				let after;
 				try {
 					const encoder = configurations[configuration]();
+					if (configuration.startsWith('limited')) encoder.encode([{ b: 1 }, { c: 1 }, { d: 1 }]); // use up the shared structures
 					for (let i = 0; i < 3; i++) encoder.encode(JSON.parse(payloads[target]));
 				} finally {
 					after = objects.map(Reflect.ownKeys);
