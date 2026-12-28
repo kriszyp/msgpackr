@@ -1385,6 +1385,27 @@ suite('msgpackr basic tests', function() {
 		}
 	});
 
+	test('structured cloning: an Error that refers to itself keeps its type and message', function() {
+		let packr = new Packr({
+			structuredClone: true,
+		});
+		let error = new TypeError('self');
+		error.cause = error;
+		let deserialized = packr.unpack(packr.pack(error));
+		assert(deserialized instanceof TypeError);
+		assert.equal(deserialized.message, 'self');
+		assert.equal(deserialized.cause, deserialized);
+
+		// an object that holds the error can form the cycle too
+		let object = {};
+		object.error = new Error('contained');
+		object.error.cause = object;
+		deserialized = packr.unpack(packr.pack(object));
+		assert(deserialized.error instanceof Error);
+		assert.equal(deserialized.error.message, 'contained');
+		assert.equal(deserialized.error.cause, deserialized);
+	});
+
 	test('structured cloning: types', function() {
 		let b = typeof Buffer != 'undefined' ? Buffer.alloc(20) : new Uint8Array(20);
 		let fa = new Float32Array(b.buffer, 8, 2);
