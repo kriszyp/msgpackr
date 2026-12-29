@@ -2432,6 +2432,13 @@ suite('msgpackr – two-byte record definitions (over-cap own records with a sha
 		assert.equal(legacyRound.message, 'aggregate boom');
 		assert.deepEqual(legacyRound.errors, []);
 	});
+	test('reusing an options object does not share state between instances', function() {
+		let options = { sequential: true };
+		new msgpackr.Packr(options).pack({ x: 1 });
+		let data = new msgpackr.Packr(options).pack({ x: 2 });
+		assert.deepEqual(new msgpackr.Unpackr({ sequential: true }).unpack(data), { x: 2 });
+		assert.deepEqual(options, { sequential: true });
+	});
 	test('lone surrogates encode as U+FFFD regardless of string length', function() {
 		let packr = new Packr();
 		for (let n of [0, 10, 60, 70]) {

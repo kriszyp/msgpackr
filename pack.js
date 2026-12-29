@@ -22,7 +22,8 @@ export const RECORD_SYMBOL = Symbol('record-id');
 const KEYS_SYMBOL = Symbol('keys');
 export class Packr extends Unpackr {
 	constructor(options) {
-		super(options);
+		if (options) options = Object.assign({}, options); // don't write defaults back to the caller's object
+		super(options, true);
 		this.offset = 0;
 		let typeBuffer;
 		let start;
