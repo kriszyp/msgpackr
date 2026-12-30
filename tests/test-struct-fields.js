@@ -269,7 +269,6 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		assert.deepEqual(read(3, 0x61, 1), [{ a: 7 }, 0x61, 1]);
 		assert.deepEqual(read(3, 0x40, 1), [{ a: 7 }, 0x40, 1]);
 		assert.deepEqual(read(2, 0x61), [{ a: 7 }, 0x61]);
-		// alone, 0x60 is the start of the defined id
 		assert.throws(() => read(2, 0x60), 'Unexpected end of MessagePack data');
 	});
 });
