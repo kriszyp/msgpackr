@@ -329,7 +329,7 @@ export function read() {
 				return token;
 			else {
 				let structure = currentStructures[token & 0x3f];
-				if (!structure && (currentStructures.length > 0x40 || currentUnpackr.getStructures))
+				if (!structure && (token >= 0x60 && currentStructures.length > 0x40 || currentUnpackr.getStructures))
 					structure = findStructure(token & 0x3f);
 				if (structure) {
 					if (!structure.read) {
@@ -640,7 +640,7 @@ function spendCompiledKeys(structure) {
 
 const createSecondByteReader = (firstId, read0) => {
 	return function() {
-		let highByte = src[position++];
+		let highByte = readHighByte();
 		if (highByte === 0)
 			return read0();
 		let id = firstId < 32 ? -(firstId + (highByte << 5)) : firstId + (highByte << 5);
@@ -654,29 +654,36 @@ const createSecondByteReader = (firstId, read0) => {
 	};
 };
 
-// Finds the structure for a first byte that has none in its own slot. The data can define a two-byte id with nothing in the
-// slot of its first byte. Without such a definition that byte is an integer, so shared structures, which are there
-// whatever the data holds, do not count.
+function readHighByte() {
+	let highByte = src[position++];
+	// the native extractor takes such a byte for the start of a value, so the strings it read ahead of here are wrong
+	if (highByte >= 0xa0) strings = EXTRACTION_FAILED;
+	return highByte;
+}
+
+// The data can define a two-byte id with nothing in the slot of its first byte
 function findStructure(firstId) {
 	if (firstId >= 0x20) {
 		if (position < srcEnd) {
-			let highByte = src[position];
-			let structure = currentStructures[firstId + (highByte << 5)];
-			if (isOwnTwoByteStructure(structure, highByte)) {
-				position++;
+			let structure = definedStructure(currentStructures, firstId + (src[position] << 5));
+			if (structure) {
+				readHighByte();
 				return structure;
 			}
 		} else {
 			for (let id = firstId + 0x20; id < currentStructures.length; id += 0x20) {
-				if (isOwnTwoByteStructure(currentStructures[id], (id - firstId) >> 5)) throw endOfMessagePackError();
+				if (definedStructure(currentStructures, id)) throw endOfMessagePackError();
 			}
 		}
 	}
 	return currentUnpackr.getStructures && loadStructures()[firstId];
 }
 
-function isOwnTwoByteStructure(structure, highByte) {
-	return structure !== undefined && structure !== null && structure.highByte === highByte && !structure.isShared;
+// Without a definition in the data, a first byte with an empty slot is an integer. Shared structures (below sharedLength)
+// and those that this instance only packed (which have no reader yet) are there without one.
+function definedStructure(structures, id) {
+	let structure = id >= (structures.sharedLength || 0) && structures[id];
+	return structure && structure.read ? structure : undefined;
 }
 
 export function loadStructures() {
@@ -1567,7 +1574,7 @@ function boundStrings(readString) {
 
 // Internal hooks for the streaming structure scanner (scan.js); not part of the public API.
 export const _stream = {
-	isOwnTwoByteStructure,
+	definedStructure,
 	// -1 for an unknown type, else how many values it reads after its data, with 2 for a string bundle
 	extensionFollows(type, fixext1) {
 		let extension = currentExtensions[type];

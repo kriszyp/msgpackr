@@ -46,7 +46,7 @@ suite('record ids in struct fields', function () {
 				const bytes = store.pack(record);
 				assert.deepEqual(store.freshReader().unpack(bytes), record, `${count} shapes`);
 				assert.deepEqual(store.freshReader().unpack(bytes, { lazy: true }).last, record.last, `${count} shapes, only the last field`);
-				// earlier versions can only read a field whose ids start at the first one, as they do in a value packed alone
+				// the ids of a field do not depend on the fields before it
 				const alone = store.pack(record.last);
 				assert.deepEqual(bytes.subarray(-alone.length), alone, `${count} shapes, bytes of the last field`);
 			}
@@ -64,6 +64,13 @@ suite('record ids in struct fields', function () {
 		const encoded = records.map(store.pack);
 		assert.equal(store.writer.structures.sharedLength, 32);
 		encoded.forEach((bytes, i) => assert.deepEqual(store.freshReader().unpack(bytes), records[i]));
+	});
+
+	test('shared and other shapes while the shared structures fill up', () => {
+		const store = createStore({ maxSharedStructures: 1, shouldShareStructure: keys => keys[0] === 'shared' });
+		const record = { first: [{ a: 1 }, { b: 2 }], last: [{ a: 1 }, { shared: 2 }, { b: 3 }, { c: 4 }, { a: 5 }, { shared: 6 }] };
+		const bytes = store.pack(record);
+		assert.deepEqual(store.freshReader().unpack(bytes), record);
 	});
 
 	test('a record that structon encodes twice', () => {
@@ -171,7 +178,7 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		}
 	});
 
-	test('a value split across many chunks is not unpacked for each of them', () => {
+	for (const options of [{}, { getStructures: () => [] }]) test(`a value split across many chunks is not unpacked for each of them${options.getStructures ? ', with getStructures' : ''}`, () => {
 		const encoded = Buffer.from(new Packr({ ...notShared, structures: [] }).pack(value));
 		const unpackMultiple = Unpackr.prototype.unpackMultiple;
 		let calls = 0;
@@ -181,7 +188,7 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		};
 		try {
 			const bytes = Array.from(encoded, (_, i) => encoded.subarray(i, i + 1));
-			assert.deepEqual([...decodeIter(bytes)], [value]);
+			assert.deepEqual([...decodeIter(bytes, options)], [value]);
 		} finally {
 			Unpackr.prototype.unpackMultiple = unpackMultiple;
 		}
@@ -220,6 +227,34 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		}
 	});
 
+	test('integers with structures that the data did not define', () => {
+		const definedElsewhere = new Unpackr({ structures: [] });
+		definedElsewhere.unpackMultiple(Buffer.from(twoByteDefinition));
+		const packed = new Packr({ ...notShared, structures: [], sequential: true });
+		packed.pack(newShapes(40));
+		for (const reader of [new Unpackr({ structures: definedElsewhere.structures.slice() }), packed]) {
+			for (const integers of [[0x60, 1, 8], [0x60, 31, 8], [0x60]]) {
+				assert.deepEqual(reader.unpack(plainPackr.pack(integers)), integers);
+			}
+		}
+	});
+
+	test('strings after a record id with a high byte that looks like a string', () => {
+		// long enough for the native extractor to be used
+		const strings = key => [{ [key]: 'a' }, { [key]: 'z' }, { [key]: 'é' }, 'end', 'x'.repeat(200)];
+		const highByte = 0xa1;
+		const id = 0x20 + (highByte << 5);
+		const own = new Packr({ ...notShared, structures: [], maxSharedStructures: id }).pack(strings('own'));
+		assert.include([...own], highByte);
+		assert.deepEqual(new Unpackr().unpack(own), strings('own'));
+
+		const structures = Array.from({ length: id + 1 }, (_, i) => ['shared' + i]);
+		const options = () => ({ maxSharedStructures: id + 1, getStructures: () => structures.map(keys => keys.slice()), saveStructures() {} });
+		const shared = new Packr(options()).pack(strings('shared' + id));
+		assert.include([...shared], highByte);
+		assert.deepEqual(new Unpackr(options()).unpack(shared), strings('shared' + id));
+	});
+
 	test('integers next to records', () => {
 		const unpackr = new Unpackr();
 		const read = (length, ...bytes) => unpackr.unpack(Buffer.from([0x90 + length, ...twoByteDefinition, ...bytes]));
@@ -228,5 +263,7 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		assert.deepEqual(read(3, 0x61, 1), [{ a: 7 }, 0x61, 1]);
 		assert.deepEqual(read(3, 0x40, 1), [{ a: 7 }, 0x40, 1]);
 		assert.deepEqual(read(2, 0x61), [{ a: 7 }, 0x61]);
+		// the first byte of a defined id is a record id, so more has to follow it
+		assert.throws(() => read(2, 0x60), 'Unexpected end of MessagePack data');
 	});
 });

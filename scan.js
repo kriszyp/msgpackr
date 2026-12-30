@@ -30,6 +30,7 @@ export class StructureScanner {
 		this.headers = 0;
 		this.unframeable = false;
 		this.records.clear();
+		this.recordsEnd = 0; // after the highest id in records
 		this.extensions.clear();
 		this.push(ITEMS, 1);
 	}
@@ -66,16 +67,9 @@ export class StructureScanner {
 		return !structure && unpackr.getStructures ? UNLOADED : structure;
 	}
 
-	ownStructure(firstId, highByte) {
-		const structure = this.structure(firstId + (highByte << 5));
-		return _stream.isOwnTwoByteStructure(structure, highByte) ? structure : undefined;
-	}
-
-	cutTwoByteId(firstId) {
-		for (let highByte = 1; highByte < 0x100; highByte++) {
-			if (this.ownStructure(firstId, highByte)) return true;
-		}
-		return false;
+	definedStructure(id) {
+		const { structures } = this.unpackr;
+		return this.records.get(id) || structures && _stream.definedStructure(structures, id);
 	}
 
 	scan(source, end) {
@@ -107,15 +101,26 @@ export class StructureScanner {
 				if (token >= 0x40) {
 					const firstId = token & 0x3f;
 					let structure = this.structure(firstId);
-					if (structure === UNLOADED) return this.invalid(end);
 					let position = start + 1;
-					if (!structure && firstId >= 0x20) {
-						// as in read(), the data can define a two-byte id with nothing in the slot of its first byte
-						if (position < end) {
-							structure = this.ownStructure(firstId, source[position]);
-							if (structure) position++;
-						} else if (this.cutTwoByteId(firstId)) return this.need(position + 1);
+					if ((!structure || structure === UNLOADED) && firstId >= 0x20) {
+						// as in findStructure()
+						const { structures } = this.unpackr;
+						const idsEnd = structures && structures.length > this.recordsEnd ? structures.length : this.recordsEnd;
+						if (idsEnd > 0x40) {
+							if (position < end) {
+								const defined = this.definedStructure(firstId + (source[position] << 5));
+								if (defined) {
+									structure = defined;
+									position++;
+								}
+							} else {
+								for (let id = firstId + 0x20; id < idsEnd; id += 0x20) {
+									if (this.definedStructure(id)) return this.need(position + 1);
+								}
+							}
+						}
 					}
+					if (structure === UNLOADED) return this.invalid(end);
 					if (structure) {
 						while (structure.highByte === 0) {
 							if (position >= end) return this.need(position + 1);
@@ -253,6 +258,7 @@ export class StructureScanner {
 			}
 		}
 		this.records.set(frame.id, { length, highByte: frame.highByte });
+		if (frame.id >= this.recordsEnd) this.recordsEnd = frame.id + 1;
 		frame.kind = ITEMS;
 		frame.remaining = length;
 		return true;

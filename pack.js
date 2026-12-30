@@ -453,11 +453,8 @@ export class Packr extends Unpackr {
 				}
 				recordIdsToRemove = [];
 			}
-			if (!isSequential) {
-				// a struct field is decoded without the definitions of earlier fields, so its ids can not continue from theirs
-				structures.nextId = sharedLength + 0x40;
+			if (!isSequential) // a struct field is decoded without the definitions of earlier fields, so its ids can not continue from theirs
 				structures.nextOwnId = undefined;
-			}
 		};
 		const packArray = (value) => {
 			var length = value.length;
@@ -1052,21 +1049,17 @@ export class Packr extends Unpackr {
 			let recordId = structures.nextId;
 			if (!recordId)
 				recordId = 0x40;
-			if (recordId < sharedLimitId && ((reentrantDepth && this.saveStructures) || (this.shouldShareStructure && !this.shouldShareStructure(keys)))) {
-				if (reentrantDepth && this.saveStructures && !(this.shouldShareStructure && !this.shouldShareStructure(keys)))
+			if (recordId >= sharedLimitId || (reentrantDepth && this.saveStructures) || (this.shouldShareStructure && !this.shouldShareStructure(keys))) {
+				if (recordId < sharedLimitId && reentrantDepth && this.saveStructures && !(this.shouldShareStructure && !this.shouldShareStructure(keys)))
 					(pendingNestedStructures || (pendingNestedStructures = [])).push(keys);
 				if (!maxOwnStructures)
 					return false;
+				// every record-local id has to come from this one sequence, or two shapes could get the same id
 				recordId = structures.nextOwnId;
-				if (!(recordId < maxStructureId))
+				if (!(recordId < maxStructureId)) // cycle back around
 					recordId = sharedLimitId;
 				structures.nextOwnId = recordId + 1;
 			} else {
-				if (recordId >= maxStructureId) {// cycle back around
-					if (!maxOwnStructures)
-						return false;
-					recordId = sharedLimitId;
-				}
 				structures.nextId = recordId + 1;
 			}
 			let highByte = keys.highByte = recordId >= 0x60 && useTwoByteRecords ? (recordId - 0x60) >> 5 : -1;
