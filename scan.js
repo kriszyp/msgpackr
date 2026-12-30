@@ -66,6 +66,18 @@ export class StructureScanner {
 		return !structure && unpackr.getStructures ? UNLOADED : structure;
 	}
 
+	ownStructure(firstId, highByte) {
+		const structure = this.structure(firstId + (highByte << 5));
+		return _stream.isOwnTwoByteStructure(structure, highByte) ? structure : undefined;
+	}
+
+	cutTwoByteId(firstId) {
+		for (let highByte = 1; highByte < 0x100; highByte++) {
+			if (this.ownStructure(firstId, highByte)) return true;
+		}
+		return false;
+	}
+
 	scan(source, end) {
 		while (this.depth) {
 			if (this.position > end) return this.need(this.position);
@@ -96,8 +108,15 @@ export class StructureScanner {
 					const firstId = token & 0x3f;
 					let structure = this.structure(firstId);
 					if (structure === UNLOADED) return this.invalid(end);
+					let position = start + 1;
+					if (!structure && firstId >= 0x20) {
+						// as in read(), the data can define a two-byte id with nothing in the slot of its first byte
+						if (position < end) {
+							structure = this.ownStructure(firstId, source[position]);
+							if (structure) position++;
+						} else if (this.cutTwoByteId(firstId)) return this.need(position + 1);
+					}
 					if (structure) {
-						let position = start + 1;
 						while (structure.highByte === 0) {
 							if (position >= end) return this.need(position + 1);
 							const highByte = source[position++];

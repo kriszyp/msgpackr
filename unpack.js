@@ -328,8 +328,9 @@ export function read() {
 			if (token < 0x40)
 				return token;
 			else {
-				let structure = currentStructures[token & 0x3f] ||
-					currentUnpackr.getStructures && loadStructures()[token & 0x3f];
+				let structure = currentStructures[token & 0x3f];
+				if (!structure && (currentStructures.length > 0x40 || currentUnpackr.getStructures))
+					structure = findStructure(token & 0x3f);
 				if (structure) {
 					if (!structure.read) {
 						structure.read = createStructureReader(structure, token & 0x3f);
@@ -652,6 +653,31 @@ const createSecondByteReader = (firstId, read0) => {
 		return structure.read();
 	};
 };
+
+// Finds the structure for a first byte that has none in its own slot. The data can define a two-byte id with nothing in the
+// slot of its first byte. Without such a definition that byte is an integer, so shared structures, which are there
+// whatever the data holds, do not count.
+function findStructure(firstId) {
+	if (firstId >= 0x20) {
+		if (position < srcEnd) {
+			let highByte = src[position];
+			let structure = currentStructures[firstId + (highByte << 5)];
+			if (isOwnTwoByteStructure(structure, highByte)) {
+				position++;
+				return structure;
+			}
+		} else {
+			for (let id = firstId + 0x20; id < currentStructures.length; id += 0x20) {
+				if (isOwnTwoByteStructure(currentStructures[id], (id - firstId) >> 5)) throw endOfMessagePackError();
+			}
+		}
+	}
+	return currentUnpackr.getStructures && loadStructures()[firstId];
+}
+
+function isOwnTwoByteStructure(structure, highByte) {
+	return structure !== undefined && structure !== null && structure.highByte === highByte && !structure.isShared;
+}
 
 export function loadStructures() {
 	let loadedStructures = saveState(() => {
@@ -1541,6 +1567,7 @@ function boundStrings(readString) {
 
 // Internal hooks for the streaming structure scanner (scan.js); not part of the public API.
 export const _stream = {
+	isOwnTwoByteStructure,
 	// -1 for an unknown type, else how many values it reads after its data, with 2 for a string bundle
 	extensionFollows(type, fixext1) {
 		let extension = currentExtensions[type];

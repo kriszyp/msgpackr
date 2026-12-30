@@ -453,6 +453,11 @@ export class Packr extends Unpackr {
 				}
 				recordIdsToRemove = [];
 			}
+			if (!isSequential) {
+				// a struct field is decoded without the definitions of earlier fields, so its ids can not continue from theirs
+				structures.nextId = sharedLength + 0x40;
+				structures.nextOwnId = undefined;
+			}
 		};
 		const packArray = (value) => {
 			var length = value.length;
