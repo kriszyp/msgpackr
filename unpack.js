@@ -665,9 +665,8 @@ function readHighByte() {
 	return highByte;
 }
 
-// for a first byte with nothing in its slot
 function findStructure(firstId) {
-	if (firstId >= 0x20) {
+	if (firstId >= 0x20 && currentStructures.length > 0x40) {
 		if (position < srcEnd) {
 			let structure = definedStructure(currentStructures, firstId + (src[position] << 5));
 			if (structure) {

@@ -434,7 +434,7 @@ export class Packr extends Unpackr {
 				}
 			}
 		};
-		const resetStructures = () => {
+		const resetStructures = (forgetOwnIds = !isSequential) => {
 			if (serializationsSinceTransitionRebuild < 10)
 				serializationsSinceTransitionRebuild++;
 			let sharedLength = structures.sharedLength || 0;
@@ -447,13 +447,13 @@ export class Packr extends Unpackr {
 				transitionsCount = 0;
 				if (recordIdsToRemove.length > 0)
 					recordIdsToRemove = [];
-			} else if (recordIdsToRemove.length > 0 && !isSequential) {
+			} else if (recordIdsToRemove.length > 0 && forgetOwnIds) {
 				for (let i = 0, l = recordIdsToRemove.length; i < l; i++) {
 					recordIdsToRemove[i][RECORD_SYMBOL] = 0;
 				}
 				recordIdsToRemove = [];
 			}
-			if (!isSequential && structures.nextOwnId) // a struct field is decoded without the definitions of earlier fields, so its ids can not continue from theirs
+			if (forgetOwnIds && structures.nextOwnId)
 				structures.nextOwnId = undefined;
 		};
 		const packArray = (value) => {
@@ -1006,13 +1006,15 @@ export class Packr extends Unpackr {
 		} : writeRecord;
 
 		const writeStruct = (object) => {
+			// a field is decoded alone, so it can not use the ids of earlier fields, nor in a sequence those of earlier values
+			if (isSequential && structures) resetStructures(true);
 			let newPosition = packr._writeStruct(object, target, start, position, structures, makeRoom, (value, newPosition, notifySharedUpdate) => {
 				if (notifySharedUpdate)
 					return hasSharedUpdate = true;
 				position = newPosition;
 				let startTarget = target;
 				pack(value);
-				resetStructures();
+				resetStructures(true);
 				if (startTarget !== target) {
 					return { position, targetView, target }; // indicate the buffer was re-allocated
 				}
