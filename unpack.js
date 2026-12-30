@@ -328,8 +328,9 @@ export function read() {
 			if (token < 0x40)
 				return token;
 			else {
-				let structure = currentStructures[token & 0x3f] ||
-					currentUnpackr.getStructures && loadStructures()[token & 0x3f];
+				let structure = currentStructures[token & 0x3f];
+				if (!structure && (token >= 0x60 && currentStructures.length > 0x40 || currentUnpackr.getStructures))
+					structure = findStructure(token & 0x3f);
 				if (structure) {
 					if (!structure.read) {
 						structure.read = createStructureReader(structure, token & 0x3f);
@@ -639,7 +640,7 @@ function spendCompiledKeys(structure) {
 
 const createSecondByteReader = (firstId, read0) => {
 	return function() {
-		let highByte = src[position++];
+		let highByte = readHighByte();
 		if (highByte === 0)
 			return read0();
 		let id = firstId < 32 ? -(firstId + (highByte << 5)) : firstId + (highByte << 5);
@@ -652,6 +653,45 @@ const createSecondByteReader = (firstId, read0) => {
 		return structure.read();
 	};
 };
+
+function readHighByte() {
+	if (position >= srcEnd) throw endOfMessagePackError();
+	let highByte = src[position++];
+	if (highByte >= 0xa0 && stringPosition) {
+		// the native extractor takes such a byte for the start of a value, so the strings it read ahead of here are wrong
+		strings = EXTRACTION_FAILED;
+		srcStringEnd = 0;
+	}
+	return highByte;
+}
+
+function findStructure(firstId) {
+	if (firstId >= 0x20 && currentStructures.length > 0x40) {
+		if (position < srcEnd) {
+			let structure = definedStructure(currentStructures, firstId + (src[position] << 5));
+			if (structure) {
+				readHighByte();
+				return structure;
+			}
+		} else if (startsDefinedId(currentStructures, firstId))
+			throw endOfMessagePackError();
+	}
+	return currentUnpackr.getStructures && loadStructures()[firstId];
+}
+
+// Without a definition in the data, a first byte with an empty slot is an integer. Shared structures (below sharedLength)
+// and those that this instance only packed (which have no reader yet) are there without one.
+function definedStructure(structures, id) {
+	let structure = id >= (structures.sharedLength || 0) && structures[id];
+	return structure && structure.read ? structure : undefined;
+}
+
+function startsDefinedId(structures, firstId) {
+	for (let id = firstId + 0x20; id < structures.length; id += 0x20) {
+		if (definedStructure(structures, id)) return true;
+	}
+	return false;
+}
 
 export function loadStructures() {
 	let loadedStructures = saveState(() => {
@@ -1541,6 +1581,8 @@ function boundStrings(readString) {
 
 // Internal hooks for the streaming structure scanner (scan.js); not part of the public API.
 export const _stream = {
+	definedStructure,
+	startsDefinedId,
 	// -1 for an unknown type, else how many values it reads after its data, with 2 for a string bundle
 	extensionFollows(type, fixext1) {
 		let extension = currentExtensions[type];
