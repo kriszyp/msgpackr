@@ -657,7 +657,7 @@ const createSecondByteReader = (firstId, read0) => {
 function readHighByte() {
 	if (position >= srcEnd) throw endOfMessagePackError();
 	let highByte = src[position++];
-	if (highByte >= 0xa0 && (strings !== EMPTY_ARRAY || srcStringEnd)) {
+	if (highByte >= 0xa0 && stringPosition) {
 		// the native extractor takes such a byte for the start of a value, so the strings it read ahead of here are wrong
 		strings = EXTRACTION_FAILED;
 		srcStringEnd = 0;

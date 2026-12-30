@@ -253,6 +253,17 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		assert.deepEqual(new Unpackr(options()).unpack(shared), strings('shared' + id));
 	});
 
+	test('many record ids with a high byte that starts binary data are read in linear time', function () {
+		this.timeout(5000);
+		const count = 1000000;
+		const references = Buffer.alloc(count * 3, Buffer.from([0x60, 0xc4, 0xa0])); // each an empty string as the value of a
+		const encoded = Buffer.concat([Buffer.from([0xdd, 0, 0, 0, 0, 0xd5, 0x72, 0x60, 0xc4, 0x91, 0xa1, 0x61, 7]), references]);
+		encoded.writeUInt32BE(count + 1, 1);
+		const value = new Unpackr().unpack(encoded);
+		assert.equal(value.length, count + 1);
+		assert.deepEqual(value[count], { a: '' });
+	});
+
 	test('a shared record id cut before its high byte is incomplete', () => {
 		const structures = Array.from({ length: 33 }, (_, i) => ['shared' + i]);
 		const unpackr = new Unpackr({ getStructures: () => structures });
