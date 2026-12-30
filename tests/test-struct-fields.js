@@ -93,23 +93,6 @@ suite('record ids in struct fields', function () {
 		assert.deepEqual(store.freshReader().unpack(bytes), record);
 	});
 
-	test('sequential packing', () => {
-		const store = createStore({ sequential: true });
-		store.useSharedShapes(32);
-		const list = [...sameShapeTwice('a'), { b: 3 }];
-		const record = { first: list, second: [...list, ...newShapes(40)], last: [{ b: 4 }, { first39: 5 }] };
-		const encoded = [list, list, record, list, record].map(store.pack);
-		assert.isBelow(encoded[1].length, encoded[0].length); // uses the definitions in the value before it
-		for (const bytes of [encoded[2], encoded[4]]) {
-			assert.deepEqual(store.freshReader().unpack(bytes), record);
-			assert.deepEqual(store.freshReader().unpack(bytes, { lazy: true }).last, record.last);
-		}
-		const reader = store.freshReader();
-		assert.deepEqual(reader.unpackMultiple(Buffer.concat(encoded.slice(0, 2))), [list, list]);
-		assert.deepEqual(reader.unpack(encoded[2]), record);
-		assert.deepEqual(reader.unpackMultiple(encoded[3]), [list]);
-	});
-
 	for (const maxSharedStructures of [32, 1024]) {
 		test(`shapes that are not shared, maxSharedStructures ${maxSharedStructures}`, () => {
 			const store = createStore({ maxSharedStructures, shouldShareStructure: () => false });

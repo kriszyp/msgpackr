@@ -103,7 +103,6 @@ export class StructureScanner {
 					let structure = this.structure(firstId);
 					let position = start + 1;
 					if ((!structure || structure === UNLOADED) && firstId >= 0x20) {
-						// has to agree with findStructure() on where the value ends
 						const { structures } = this.unpackr;
 						const inValue = this.twoByteIds >> (firstId & 0x1f) & 1;
 						if (inValue || structures && structures.length > 0x40) {
