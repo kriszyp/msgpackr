@@ -30,7 +30,7 @@ export class StructureScanner {
 		this.headers = 0;
 		this.unframeable = false;
 		this.records.clear();
-		this.twoByteIds = 0; // a bit for each first byte of the ids from 0x40 in records
+		this.twoByteFirstIds = 0;
 		this.extensions.clear();
 		this.push(ITEMS, 1);
 	}
@@ -104,7 +104,7 @@ export class StructureScanner {
 					let position = start + 1;
 					if ((!structure || structure === UNLOADED) && firstId >= 0x20) {
 						const { structures } = this.unpackr;
-						const inValue = this.twoByteIds >> (firstId & 0x1f) & 1;
+						const inValue = this.twoByteFirstIds >> (firstId & 0x1f) & 1;
 						if (inValue || structures && structures.length > 0x40) {
 							if (position < end) {
 								const defined = this.definedStructure(firstId + (source[position] << 5));
@@ -253,7 +253,7 @@ export class StructureScanner {
 			}
 		}
 		this.records.set(frame.id, { length, highByte: frame.highByte });
-		if (frame.id >= 0x40) this.twoByteIds |= 1 << (frame.id & 0x1f);
+		if (frame.id >= 0x40) this.twoByteFirstIds |= 1 << (frame.id & 0x1f);
 		frame.kind = ITEMS;
 		frame.remaining = length;
 		return true;

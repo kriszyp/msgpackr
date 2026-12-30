@@ -238,8 +238,7 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		}
 	});
 
-	// the start of a string, of binary data and of an extension
-	for (const highByte of [0xa1, 0xc4, 0xd5]) test(`strings after a record id with the high byte 0x${highByte.toString(16)}`, () => {
+	for (const [highByte, meaning] of [[0xa1, 'a string'], [0xc4, 'binary data'], [0xd5, 'an extension']]) test(`strings after a record id with a high byte that starts ${meaning}`, () => {
 		// long enough for the native extractor to be used
 		const strings = key => [{ [key]: 'a' }, { [key]: 'z' }, { [key]: 'é' }, 'end', 'x'.repeat(200)];
 		const id = 0x20 + (highByte << 5);
