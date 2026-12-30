@@ -655,13 +655,17 @@ const createSecondByteReader = (firstId, read0) => {
 };
 
 function readHighByte() {
+	if (position >= srcEnd) throw endOfMessagePackError();
 	let highByte = src[position++];
-	// the native extractor takes such a byte for the start of a value, so the strings it read ahead of here are wrong
-	if (highByte >= 0xa0) strings = EXTRACTION_FAILED;
+	if (highByte >= 0xa0) {
+		// the native extractor takes such a byte for the start of a value, so the strings it read ahead of here are wrong
+		strings = EXTRACTION_FAILED;
+		srcStringEnd = 0;
+	}
 	return highByte;
 }
 
-// The data can define a two-byte id with nothing in the slot of its first byte
+// for a first byte with nothing in its slot
 function findStructure(firstId) {
 	if (firstId >= 0x20) {
 		if (position < srcEnd) {
@@ -670,11 +674,8 @@ function findStructure(firstId) {
 				readHighByte();
 				return structure;
 			}
-		} else {
-			for (let id = firstId + 0x20; id < currentStructures.length; id += 0x20) {
-				if (definedStructure(currentStructures, id)) throw endOfMessagePackError();
-			}
-		}
+		} else if (startsDefinedId(currentStructures, firstId))
+			throw endOfMessagePackError();
 	}
 	return currentUnpackr.getStructures && loadStructures()[firstId];
 }
@@ -684,6 +685,13 @@ function findStructure(firstId) {
 function definedStructure(structures, id) {
 	let structure = id >= (structures.sharedLength || 0) && structures[id];
 	return structure && structure.read ? structure : undefined;
+}
+
+function startsDefinedId(structures, firstId) {
+	for (let id = firstId + 0x20; id < structures.length; id += 0x20) {
+		if (definedStructure(structures, id)) return true;
+	}
+	return false;
 }
 
 export function loadStructures() {
@@ -1575,6 +1583,7 @@ function boundStrings(readString) {
 // Internal hooks for the streaming structure scanner (scan.js); not part of the public API.
 export const _stream = {
 	definedStructure,
+	startsDefinedId,
 	// -1 for an unknown type, else how many values it reads after its data, with 2 for a string bundle
 	extensionFollows(type, fixext1) {
 		let extension = currentExtensions[type];

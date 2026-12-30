@@ -30,7 +30,7 @@ export class StructureScanner {
 		this.headers = 0;
 		this.unframeable = false;
 		this.records.clear();
-		this.recordsEnd = 0; // after the highest id in records
+		this.twoByteIds = 0; // a bit for each first byte of the ids from 0x40 in records
 		this.extensions.clear();
 		this.push(ITEMS, 1);
 	}
@@ -103,21 +103,17 @@ export class StructureScanner {
 					let structure = this.structure(firstId);
 					let position = start + 1;
 					if ((!structure || structure === UNLOADED) && firstId >= 0x20) {
-						// as in findStructure()
+						// has to agree with findStructure() on where the value ends
 						const { structures } = this.unpackr;
-						const idsEnd = structures && structures.length > this.recordsEnd ? structures.length : this.recordsEnd;
-						if (idsEnd > 0x40) {
+						const inValue = this.twoByteIds >> (firstId & 0x1f) & 1;
+						if (inValue || structures && structures.length > 0x40) {
 							if (position < end) {
 								const defined = this.definedStructure(firstId + (source[position] << 5));
 								if (defined) {
 									structure = defined;
 									position++;
 								}
-							} else {
-								for (let id = firstId + 0x20; id < idsEnd; id += 0x20) {
-									if (this.definedStructure(id)) return this.need(position + 1);
-								}
-							}
+							} else if (inValue || _stream.startsDefinedId(structures, firstId)) return this.need(position + 1);
 						}
 					}
 					if (structure === UNLOADED) return this.invalid(end);
@@ -258,7 +254,7 @@ export class StructureScanner {
 			}
 		}
 		this.records.set(frame.id, { length, highByte: frame.highByte });
-		if (frame.id >= this.recordsEnd) this.recordsEnd = frame.id + 1;
+		if (frame.id >= 0x40) this.twoByteIds |= 1 << (frame.id & 0x1f);
 		frame.kind = ITEMS;
 		frame.remaining = length;
 		return true;

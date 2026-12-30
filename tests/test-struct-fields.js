@@ -239,10 +239,10 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		}
 	});
 
-	test('strings after a record id with a high byte that looks like a string', () => {
+	// the start of a string, of binary data and of an extension
+	for (const highByte of [0xa1, 0xc4, 0xd5]) test(`strings after a record id with the high byte 0x${highByte.toString(16)}`, () => {
 		// long enough for the native extractor to be used
 		const strings = key => [{ [key]: 'a' }, { [key]: 'z' }, { [key]: 'é' }, 'end', 'x'.repeat(200)];
-		const highByte = 0xa1;
 		const id = 0x20 + (highByte << 5);
 		const own = new Packr({ ...notShared, structures: [], maxSharedStructures: id }).pack(strings('own'));
 		assert.include([...own], highByte);
@@ -255,6 +255,13 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		assert.deepEqual(new Unpackr(options()).unpack(shared), strings('shared' + id));
 	});
 
+	test('a shared record id cut before its high byte is incomplete', () => {
+		const structures = Array.from({ length: 33 }, (_, i) => ['shared' + i]);
+		const unpackr = new Unpackr({ getStructures: () => structures });
+		assert.deepEqual(unpackr.unpack(Buffer.from([0x60, 0, 1])), { shared32: 1 });
+		assert.throws(() => unpackr.unpack(Buffer.from([0x60])), 'Unexpected end of MessagePack data');
+	});
+
 	test('integers next to records', () => {
 		const unpackr = new Unpackr();
 		const read = (length, ...bytes) => unpackr.unpack(Buffer.from([0x90 + length, ...twoByteDefinition, ...bytes]));
@@ -263,7 +270,7 @@ suite('two-byte record ids with nothing in the slot of their first byte', functi
 		assert.deepEqual(read(3, 0x61, 1), [{ a: 7 }, 0x61, 1]);
 		assert.deepEqual(read(3, 0x40, 1), [{ a: 7 }, 0x40, 1]);
 		assert.deepEqual(read(2, 0x61), [{ a: 7 }, 0x61]);
-		// the first byte of a defined id is a record id, so more has to follow it
+		// alone, 0x60 is the start of the defined id
 		assert.throws(() => read(2, 0x60), 'Unexpected end of MessagePack data');
 	});
 });

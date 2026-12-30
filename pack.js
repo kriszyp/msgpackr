@@ -453,7 +453,7 @@ export class Packr extends Unpackr {
 				}
 				recordIdsToRemove = [];
 			}
-			if (!isSequential) // a struct field is decoded without the definitions of earlier fields, so its ids can not continue from theirs
+			if (!isSequential && structures.nextOwnId) // a struct field is decoded without the definitions of earlier fields, so its ids can not continue from theirs
 				structures.nextOwnId = undefined;
 		};
 		const packArray = (value) => {
@@ -1056,7 +1056,7 @@ export class Packr extends Unpackr {
 					return false;
 				// every record-local id has to come from this one sequence, or two shapes could get the same id
 				recordId = structures.nextOwnId;
-				if (!(recordId < maxStructureId)) // cycle back around
+				if (!(recordId < maxStructureId))
 					recordId = sharedLimitId;
 				structures.nextOwnId = recordId + 1;
 			} else {
