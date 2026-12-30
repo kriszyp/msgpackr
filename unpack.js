@@ -43,8 +43,9 @@ var inlineObjectReadThreshold = 2;
 var BlockedFunction; // we use search and replace to change the next call to BlockedFunction to avoid CSP issues for
 
 export class Unpackr {
-	constructor(options) {
+	constructor(options, isCopy) {
 		if (options) {
+			if (!isCopy) options = Object.assign({}, options); // don't write defaults back to the caller's object
 			if (options.useRecords === false && options.mapsAsObjects === undefined)
 				options.mapsAsObjects = true;
 			if (options.sequential && options.trusted !== false) {
