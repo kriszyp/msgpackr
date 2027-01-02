@@ -1682,6 +1682,25 @@ suite('msgpackr basic tests', function() {
 		serialized = packr.pack(new Date(0x400000000 * 1000));
 		assert.equal(serialized.length, 15);
 	});
+	test('timestamp 96 reads all 64 bits of the seconds', function(){
+		function timestamp96(seconds) {
+			let bytes = new Uint8Array(15);
+			bytes.set([0xc7, 12, 0xff]);
+			new DataView(bytes.buffer).setBigInt64(7, seconds);
+			return bytes;
+		}
+		// seconds past 2^48 are out of the range of a Date, and so are not 5 seconds after the epoch
+		assert.equal(unpack(timestamp96(2n ** 48n + 5n)).toString(), 'Invalid Date');
+		assert.equal(unpack(timestamp96(-(2n ** 48n) - 1n)).toString(), 'Invalid Date');
+		assert.equal(unpack(timestamp96(2n ** 63n - 1n)).toString(), 'Invalid Date');
+		assert.equal(unpack(timestamp96(-(2n ** 63n))).toString(), 'Invalid Date');
+		// the ends of the range of a Date
+		assert.equal(unpack(timestamp96(8640000000000n)).getTime(), 8640000000000000);
+		assert.equal(unpack(timestamp96(-8640000000000n)).getTime(), -8640000000000000);
+		assert.equal(unpack(timestamp96(8640000000001n)).toString(), 'Invalid Date');
+		assert.equal(unpack(timestamp96(-1n)).getTime(), -1000);
+		assert.equal(unpack(timestamp96(-(2n ** 32n))).getTime(), -(2 ** 32) * 1000);
+	});
 	test('map/date with options', function(){
 		var map = new Map();
 		map.set(4, 'four');
